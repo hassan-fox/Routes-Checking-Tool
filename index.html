@@ -166,7 +166,7 @@ function groups(){
    ['حسب السائق',agg(r=>r.drivers?r.drivers.split('،').map(x=>x.trim()):'غير محدد')]];
 }
 function drawSum(){
-  $('sum').innerHTML=groups().map(([t,a])=>`<details open style="margin:0 0 12px"><summary><b>${t}</b></summary><table><tr><th>الاسم</th><th>إجمالي الخطوط</th><th>اتسلمت بالكامل</th><th>منها فيها مرتد جزئي</th><th>فيها مرتد كامل</th><th>نسبة التسليم الكامل</th></tr>${a.map(x=>`<tr><td>${esc(x.k)}</td><td>${x.n}</td><td><b>${x.ok}</b></td><td>${x.part}</td><td>${x.full}</td><td>${Math.round(x.ok/x.n*100)}%</td></tr>`).join('')}</table></details>`).join('');
+  $('sum').innerHTML=groups().map(([t,a])=>`<details open style="margin:0 0 12px"><summary><b>${t}</b></summary><table><tr><th>الاسم</th><th>إجمالي الخطوط</th><th>اتسلمت بالكامل</th><th>منها فيها مرتد جزئي</th><th>فيها مرتد كامل</th><th>نسبة التسليم الكامل</th></tr>${a.map(x=>`<tr><td>${esc(x.k)}</td><td>${x.n}</td><td><b>${x.ok}</b></td><td>${x.part}</td><td>${x.full}</td><td>${Math.round(x.ok/x.n*100)}%</td></tr>`).join('')}</table>${a.reduce((t,x)=>t+x.n,0)>ROUTES.length?`<p style="font-size:13px;color:#b9770e;margin:6px 0 0">ملاحظة: مجموع الجدول (${a.reduce((t,x)=>t+x.n,0)}) أكبر من عدد الخطوط الفعلي (${ROUTES.length}) لأن الخط اللي فيه أكتر من اسم بيتحسب لكل اسم منهم.</p>`:''}</details>`).join('');
 }
 function draw(){
   drawSum();
