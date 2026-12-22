@@ -225,7 +225,12 @@ function exportXl(){
     const t1=[['الاسم','الدور','عدد الخطوط المسلّمة بالكامل','إجمالي النقاط']].concat(B.ppl.map(x=>[x.n,x.role,x.lines,x.pts]));
     const t2=[['الاسم','الدور','المنطقة','عدد الخطوط المسلّمة','نقاط الخط','إجمالي النقاط']].concat(B.pa.map(x=>[x.n,x.role,x.area,x.lines,x.per,x.pts]));
     const t3=[['التاريخ','العربية','المنطقة','نقاط الخط','السائق','نقاط السائق','المندوب','نقاط المندوب']].concat(B.lines.map(l=>[l.date,l.car,l.area,l.pts,l.D.map(x=>x.n).join(' + '),r2(l.D.reduce((t,x)=>t+x.p,0)),l.M.map(x=>x.n).join(' + ')||'—',r2(l.M.reduce((t,x)=>t+x.p,0))]));
-    return [['نقاط الأفراد',t1],['أفراد × مناطق',t2],['خطوط البونص',t3]]})();
+    const areas=[...new Set(B.lines.map(l=>l.area))].sort();
+    const t4=[['المنطقة','الاسم','الدور','عدد الخطوط المسلّمة بالكامل','النقاط']];
+    areas.forEach(a=>{const L=B.lines.filter(l=>l.area===a);const P=B.pa.filter(x=>x.area===a).sort((x,y)=>y.role.localeCompare(x.role)||y.lines-x.lines||x.n.localeCompare(y.n));
+      t4.push([a,'إجمالي الخطوط المسلّمة في المنطقة','',L.length,'نقاط الخط: '+(L[0]?L[0].pts:0)]);
+      P.forEach(x=>t4.push(['',x.n,x.role,x.lines,x.pts]));t4.push(['','','','','']);});
+    return [['نقاط الأفراد',t1],['أفراد × مناطق',t2],['المناطق',t4],['خطوط البونص',t3]]})();
   const hd=['الاسم','إجمالي الخطوط','اتسلمت بالكامل','منها فيها مرتد جزئي','فيها مرتد كامل','نسبة التسليم الكامل'];
   const gs=groups().map(([t,a])=>[t.replace('حسب ','ملخص '),[hd].concat(a.map(x=>[x.k,x.n,x.ok,x.part,x.full,Math.round(x.ok/x.n*100)+'%']))]);
   [...gs,...BONUS,['تفاصيل الخطوط',s1],['أوردرات المرتد',s2]].forEach(([n,d])=>{const w=XLSX.utils.aoa_to_sheet(d);w['!cols']=d[0].map((_,i)=>({wch:i===0?42:i>5?40:20}));w['!views']=[{rightToLeft:true}];XLSX.utils.book_append_sheet(wb,w,n)});
