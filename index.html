@@ -56,6 +56,7 @@ details input{padding:7px;border:1px solid #c5ced7;border-radius:6px;width:100%;
 <div id="out" class="hidden">
  <h2 id="title" style="font-size:17px;margin:18px 0 0"></h2>
  <div class="cards" id="cards"></div>
+ <details open id="bonus"><summary><b>نقاط البونص لكل منطقة</b> (للخط اللي اتسلم بالكامل — 50% للسواق و50% للمندوب، ولو مفيش مندوب السواق ياخد الكل)</summary><div id="pts" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;margin-top:8px"></div><div id="ptsum" style="margin-top:10px;overflow-x:auto"></div></details>
  <div class="bar" id="chips"></div>
  <label style="font-size:14px;display:block;margin-bottom:8px"><input type="checkbox" id="split"> احسب الخط المجمّع (مثل «م الجديدة+العاشر») لكل منطقة منفصلة</label><div class="bar"><input type="search" id="q" placeholder="بحث باسم السائق أو المندوب أو العميل أو رقم العربية"><button class="btn sec" id="xl">تصدير Excel</button></div>
  <div id="sum"></div><div id="list"></div>
@@ -138,7 +139,7 @@ function parse(wb,fname){
 }
 const lab={g:'اتسلم بالكامل',o:'اتسلم بالكامل — فيه مرتد جزئي',r:'فيه مرتد كامل'};
 function render(){
-  $('out').classList.remove('hidden');$('title').textContent=TITLE;
+  $('out').classList.remove('hidden');drawPts();$('title').textContent=TITLE;
   const n=ROUTES.length,g=ROUTES.filter(r=>r.cat!=='r').length,o=ROUTES.filter(r=>r.cat==='o').length,r_=ROUTES.filter(r=>r.cat==='r').length;
   $('cards').innerHTML=`<div class="card"><b>${n}</b><span>إجمالي الخطوط</span></div>
   <div class="card g"><b>${g}</b><span>اتسلمت بالكامل</span></div>
@@ -171,6 +172,36 @@ function groups(){
 function drawSum(){
   $('sum').innerHTML=groups().map(([t,a])=>`<details open style="margin:0 0 12px"><summary><b>${t}</b></summary><table><tr><th>الاسم</th><th>إجمالي الخطوط</th><th>اتسلمت بالكامل</th><th>منها فيها مرتد جزئي</th><th>فيها مرتد كامل</th><th>نسبة التسليم الكامل</th></tr>${a.map(x=>`<tr><td>${esc(x.k)}</td><td>${x.n}</td><td><b>${x.ok}</b></td><td>${x.part}</td><td>${x.full}</td><td>${Math.round(x.ok/x.n*100)}%</td></tr>`).join('')}</table>${a.reduce((t,x)=>t+x.n,0)>ROUTES.length?`<p style="font-size:13px;color:#b9770e;margin:6px 0 0">ملاحظة: مجموع الجدول (${a.reduce((t,x)=>t+x.n,0)}) أكبر من عدد الخطوط الفعلي (${ROUTES.length}) لأن الخط اللي فيه أكتر من اسم بيتحسب لكل اسم منهم.</p>`:''}</details>`).join('');
 }
+const PRESET={'م نصر':10,'مدينه نصر':10,'اكتوبر':16};
+let POINTS={};
+try{POINTS=JSON.parse(localStorage.getItem('ptsv1')||'{}')}catch(e){}
+function areasList(){return [...new Set(ROUTES.map(r=>r.area||'غير محدد'))].sort()}
+function drawPts(){
+  areasList().forEach(a=>{if(POINTS[a]==null){const k=Object.keys(PRESET).find(p=>norm(p)===norm(a));POINTS[a]=k?PRESET[k]:0}});
+  $('pts').innerHTML=areasList().map(a=>`<label style="background:#fff;border:1px solid #dde3ea;border-radius:8px;padding:8px;font-size:13.5px;display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${esc(a)}</span><input type="number" min="0" step="any" value="${POINTS[a]}" data-a="${esc(a)}" style="width:70px;padding:5px;border:1px solid #c5ced7;border-radius:6px;font-family:inherit"></label>`).join('');
+  $('pts').querySelectorAll('input').forEach(i=>i.oninput=()=>{POINTS[i.dataset.a]=parseFloat(i.value)||0;try{localStorage.setItem('ptsv1',JSON.stringify(POINTS))}catch(e){}drawBonus()});
+  drawBonus();
+}
+const nm=x=>String(x||'').split(/\s*[+،]\s*/).map(t=>t.trim()).filter(Boolean);
+const r2=x=>Math.round(x*100)/100;
+function bonus(){
+  const lines=[],ppl=new Map(),pa=new Map();
+  ROUTES.filter(r=>r.cat!=='r').forEach(r=>{
+    const area=r.area||'غير محدد',pts=POINTS[area]||0,D=nm(r.drivers),M=nm(r.reps);
+    const dTot=M.length?pts/2:pts,mTot=M.length?pts/2:0;
+    const dl=D.map(n=>({n,p:dTot/(D.length||1)})),ml=M.map(n=>({n,p:mTot/M.length}));
+    lines.push({date:r.date,car:r.car,area,pts,D:dl,M:ml});
+    [['سواق',dl],['مندوب',ml]].forEach(([role,arr])=>arr.forEach(x=>{
+      const k=role+'|'+x.n;if(!ppl.has(k))ppl.set(k,{n:x.n,role,lines:0,pts:0});const o=ppl.get(k);o.lines++;o.pts+=x.p;
+      const k2=role+'|'+x.n+'|'+area;if(!pa.has(k2))pa.set(k2,{n:x.n,role,area,lines:0,pts:0,per:pts});const o2=pa.get(k2);o2.lines++;o2.pts+=x.p}));
+  });
+  const f=m=>[...m.values()].map(o=>({...o,pts:r2(o.pts)}));
+  return{lines,ppl:f(ppl).sort((a,b)=>b.pts-a.pts),pa:f(pa).sort((a,b)=>a.role.localeCompare(b.role)||a.n.localeCompare(b.n)||a.area.localeCompare(b.area))};
+}
+function drawBonus(){
+  const b=bonus();
+  $('ptsum').innerHTML='<table><tr><th>الاسم</th><th>الدور</th><th>خطوط مسلّمة</th><th>إجمالي النقاط</th></tr>'+b.ppl.map(x=>`<tr><td>${esc(x.n)}</td><td>${x.role}</td><td>${x.lines}</td><td><b>${x.pts}</b></td></tr>`).join('')+'</table>';
+}
 function draw(){
   drawSum();
   $('list').innerHTML=visible().map((r,i)=>{
@@ -190,9 +221,14 @@ function exportXl(){
   const s2=[['التاريخ','العربية','السائق','المندوب','العميل','أمر البيع','الفاتورة','نوع المرتد','الملاحظات']];
   L.forEach(r=>r.orders.forEach(o=>{if(o.full||o.part||o.cp)s2.push([r.date,r.car,r.drivers,r.reps,o.cus,o.so,o.inv,o.full?'مرتد كامل':o.cp?'مشكلة عميل — محسوب تسليم':'مرتد جزئي',o.note])}));
   const wb=XLSX.utils.book_new();
+  const BONUS=(()=>{const B=bonus();
+    const t1=[['الاسم','الدور','عدد الخطوط المسلّمة بالكامل','إجمالي النقاط']].concat(B.ppl.map(x=>[x.n,x.role,x.lines,x.pts]));
+    const t2=[['الاسم','الدور','المنطقة','عدد الخطوط المسلّمة','نقاط الخط','إجمالي النقاط']].concat(B.pa.map(x=>[x.n,x.role,x.area,x.lines,x.per,x.pts]));
+    const t3=[['التاريخ','العربية','المنطقة','نقاط الخط','السائق','نقاط السائق','المندوب','نقاط المندوب']].concat(B.lines.map(l=>[l.date,l.car,l.area,l.pts,l.D.map(x=>x.n).join(' + '),r2(l.D.reduce((t,x)=>t+x.p,0)),l.M.map(x=>x.n).join(' + ')||'—',r2(l.M.reduce((t,x)=>t+x.p,0))]));
+    return [['نقاط الأفراد',t1],['أفراد × مناطق',t2],['خطوط البونص',t3]]})();
   const hd=['الاسم','إجمالي الخطوط','اتسلمت بالكامل','منها فيها مرتد جزئي','فيها مرتد كامل','نسبة التسليم الكامل'];
   const gs=groups().map(([t,a])=>[t.replace('حسب ','ملخص '),[hd].concat(a.map(x=>[x.k,x.n,x.ok,x.part,x.full,Math.round(x.ok/x.n*100)+'%']))]);
-  [...gs,['تفاصيل الخطوط',s1],['أوردرات المرتد',s2]].forEach(([n,d])=>{const w=XLSX.utils.aoa_to_sheet(d);w['!cols']=d[0].map((_,i)=>({wch:i===0?42:i>5?40:20}));w['!views']=[{rightToLeft:true}];XLSX.utils.book_append_sheet(wb,w,n)});
+  [...gs,...BONUS,['تفاصيل الخطوط',s1],['أوردرات المرتد',s2]].forEach(([n,d])=>{const w=XLSX.utils.aoa_to_sheet(d);w['!cols']=d[0].map((_,i)=>({wch:i===0?42:i>5?40:20}));w['!views']=[{rightToLeft:true}];XLSX.utils.book_append_sheet(wb,w,n)});
   XLSX.writeFile(wb,'حالة_تسليم_خطوط_السير.xlsx');
 }
 function readFile(f){return new Promise((res,rej)=>{const rd=new FileReader();
