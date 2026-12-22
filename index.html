@@ -50,6 +50,7 @@ details input{padding:7px;border:1px solid #c5ced7;border-radius:6px;width:100%;
 <details><summary>إعدادات قراءة الملاحظات (اختياري)</summary>
  <p>كلمات المرتد الكامل (افصل بينها بفاصلة):</p><input id="kFull" value="كامل,كاملة,بالكامل,كلي,كليا">
  <p>كلمات المرتد (لأي سطر ملاحظة فيه مرتد):</p><input id="kRet" value="مرتد,مرتجع">
+ <p>كلمات «مشكلة العميل» (لو موجودة في ملاحظات الأوردر مع المرتد الكامل يتحسب الأوردر تم تسليمه):</p><input id="kCp" value="مشكلة عميل,مشكلة العميل,مشكله عميل">
  <p style="color:#6b7785;font-size:13px">السطر يُعتبر «مرتد كامل» لو فيه كلمة مرتد وكلمة من كلمات الكامل ومفيش أرقام كميات. أي مرتد غير كده يُعتبر جزئي.</p>
 </details>
 <div id="out" class="hidden">
@@ -90,7 +91,7 @@ const AR='٠١٢٣٤٥٦٧٨٩';
 const norm=s=>String(s==null?'':s).replace(/[٠-٩]/g,d=>AR.indexOf(d)).replace(/[\u064B-\u0652\u0640]/g,'').replace(/[أإآ]/g,'ا').replace(/ى/g,'ي').replace(/ة/g,'ه');
 const kw=id=>$(id).value.split(/[,،]/).map(x=>norm(x.trim())).filter(Boolean);
 function classifyNote(note){
-  const F=kw('kFull'),R=kw('kRet');let full=false,part=false;
+  const F=kw('kFull'),R=kw('kRet'),CP=kw('kCp');let full=false,part=false;
   String(note||'').split(/\n/).forEach(line=>{
     const n=norm(line);
     if(!R.some(k=>n.includes(k)))return;
@@ -98,7 +99,9 @@ function classifyNote(note){
     const hasNum=/\d/.test(after);
     if(!hasNum&&F.some(k=>after.includes(k)))full=true;else part=true;
   });
-  return{full,part};
+  const cp=full&&CP.some(k=>norm(note).includes(k));
+  if(cp)full=false;
+  return{full,part,cp};
 }
 function findSheet(wb){
   const want=norm('تفاصيل العربيات');
@@ -123,14 +126,14 @@ function parse(wb,fname){
     if(r[C.drv])R.drivers.add(String(r[C.drv]).trim());
     if(r[C.rep])R.reps.add(String(r[C.rep]).trim());
     const c=classifyNote(r[C.note]);
-    R.orders.push({cus:r[C.cus]||'',so:r[C.so]||'',dn:r[C.dn]||'',st:r[C.st]||'',inv:r[C.inv]||'',note:r[C.note]||'',w:r[C.w],full:c.full,part:c.part&&!c.full});
+    R.orders.push({cus:r[C.cus]||'',so:r[C.so]||'',dn:r[C.dn]||'',st:r[C.st]||'',inv:r[C.inv]||'',note:r[C.note]||'',w:r[C.w],full:c.full,part:c.part&&!c.full,cp:c.cp});
   }
   return [...map.values()].map(R=>{
-    const fo=R.orders.filter(o=>o.full),po=R.orders.filter(o=>o.part);
+    const fo=R.orders.filter(o=>o.full),po=R.orders.filter(o=>o.part),co=R.orders.filter(o=>o.cp);
     const m=R.car.match(/^(.*?)\s-\s(.*?)\s-\s(.*?)\s-\s(.*)$/);
     return{...R,date,drivers:[...R.drivers].join('، ')||(m?m[4]:''),reps:[...R.reps].join('، '),
       area:m?m[3]:'',plate:m?m[2]:'',
-      fo,po,cat:fo.length?'r':(po.length?'o':'g'),allRet:fo.length===R.orders.length};
+      fo,po,co,cat:fo.length?'r':(po.length?'o':'g'),allRet:fo.length===R.orders.length};
   });
 }
 const lab={g:'اتسلم بالكامل',o:'اتسلم بالكامل — فيه مرتد جزئي',r:'فيه مرتد كامل'};
@@ -174,7 +177,8 @@ function draw(){
     const sub=[`السائق: <b>${esc(r.drivers||'—')}</b>`,`المندوب: <b>${esc(r.reps||'—')}</b>`,`${r.orders.length} أوردر`];
     if(r.fo.length)sub.push(`مرتد كامل: ${r.fo.length}${r.allRet?' (كل الأوردرات مرتدة)':''}`);
     if(r.po.length)sub.push(`مرتد جزئي: ${r.po.length}`);
-    const rows=r.orders.map(o=>`<tr class="${o.full?'fr':o.part?'pr':''}"><td>${esc(o.cus)}</td><td>${esc(o.so)}</td><td>${esc(o.inv)}</td><td>${o.full?'<span class="tag r">مرتد كامل</span>':o.part?'<span class="tag o">مرتد جزئي</span>':'—'}</td><td>${esc(o.note)}</td></tr>`).join('');
+    if(r.co.length)sub.push(`مرتد كامل بمشكلة عميل (محسوب تسليم): ${r.co.length}`);
+    const rows=r.orders.map(o=>`<tr class="${o.full?'fr':o.part||o.cp?'pr':''}"><td>${esc(o.cus)}</td><td>${esc(o.so)}</td><td>${esc(o.inv)}</td><td>${o.full?'<span class="tag r">مرتد كامل</span>':o.cp?'<span class="tag o">مشكلة عميل — محسوب تسليم</span>':o.part?'<span class="tag o">مرتد جزئي</span>':'—'}</td><td>${esc(o.note)}</td></tr>`).join('');
     return`<div class="route ${r.cat}" data-i="${i}"><div class="rh"><div><h3>${esc(r.car)}${r.date?` <small style="color:#6b7785;font-weight:400">(${esc(r.date)})</small>`:''}</h3><div class="sub">${sub.join(' · ')}</div></div><span class="badge ${r.cat}">${lab[r.cat]}</span></div>
     <div class="det"><table><tr><th>العميل</th><th>أمر البيع</th><th>الفاتورة</th><th>الحالة</th><th>الملاحظات</th></tr>${rows}</table></div></div>`}).join('')||'<p style="color:#6b7785">مفيش نتايج</p>';
   document.querySelectorAll('.rh').forEach(h=>h.onclick=()=>h.parentElement.classList.toggle('open'));
@@ -184,7 +188,7 @@ function exportXl(){
   const s1=[['التاريخ','العربية','رقم اللوحة','المنطقة','السائق','المندوب','عدد الأوردرات','الحالة','أوردرات مرتد كامل','أوردرات مرتد جزئي']].concat(
    L.map(r=>[r.date,r.car,r.plate,r.area,r.drivers,r.reps,r.orders.length,lab[r.cat],r.fo.map(o=>o.cus).join(' | '),r.po.length]));
   const s2=[['التاريخ','العربية','السائق','المندوب','العميل','أمر البيع','الفاتورة','نوع المرتد','الملاحظات']];
-  L.forEach(r=>r.orders.forEach(o=>{if(o.full||o.part)s2.push([r.date,r.car,r.drivers,r.reps,o.cus,o.so,o.inv,o.full?'مرتد كامل':'مرتد جزئي',o.note])}));
+  L.forEach(r=>r.orders.forEach(o=>{if(o.full||o.part||o.cp)s2.push([r.date,r.car,r.drivers,r.reps,o.cus,o.so,o.inv,o.full?'مرتد كامل':o.cp?'مشكلة عميل — محسوب تسليم':'مرتد جزئي',o.note])}));
   const wb=XLSX.utils.book_new();
   const hd=['الاسم','إجمالي الخطوط','اتسلمت بالكامل','منها فيها مرتد جزئي','فيها مرتد كامل','نسبة التسليم الكامل'];
   const gs=groups().map(([t,a])=>[t.replace('حسب ','ملخص '),[hd].concat(a.map(x=>[x.k,x.n,x.ok,x.part,x.full,Math.round(x.ok/x.n*100)+'%']))]);
@@ -206,7 +210,7 @@ async function load(files){
 $('pick').onclick=()=>$('file').click();
 $('file').onchange=e=>load(e.target.files);
 $('q').oninput=draw;$('split').onchange=draw;$('xl').onclick=exportXl;
-['kFull','kRet'].forEach(id=>$(id).onchange=()=>{if(ROUTES.length)alert('عدّل الإعدادات ثم أعد رفع الملف')});
+['kFull','kRet','kCp'].forEach(id=>$(id).onchange=()=>{if(ROUTES.length)alert('عدّل الإعدادات ثم أعد رفع الملف')});
 const d=$('drop');
 ['dragover','dragenter'].forEach(ev=>d.addEventListener(ev,e=>{e.preventDefault();d.classList.add('on')}));
 ['dragleave','drop'].forEach(ev=>d.addEventListener(ev,e=>{e.preventDefault();d.classList.remove('on')}));
