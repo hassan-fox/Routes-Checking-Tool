@@ -56,7 +56,12 @@ details input{padding:7px;border:1px solid #c5ced7;border-radius:6px;width:100%;
 <div id="out" class="hidden">
  <h2 id="title" style="font-size:17px;margin:18px 0 0"></h2>
  <div class="cards" id="cards"></div>
- <details open id="bonus"><summary><b>نقاط البونص لكل منطقة</b> (للخط اللي اتسلم بالكامل — 50% للسواق و50% للمندوب، ولو مفيش مندوب السواق ياخد الكل)</summary><div id="pts" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:8px;margin-top:8px"></div><div id="ptsum" style="margin-top:10px;overflow-x:auto"></div></details>
+ <details open id="bonus"><summary><b>نظام البونص</b></summary>
+ <p style="margin:8px 0 4px;font-size:13.5px;color:#6b7785">البونص للخط اللي اتسلم بالكامل فقط. بيتوزع بالتساوي على الأساسيين، والثانوي بياخد نقاطه الثابتة. خطوط الجملة والبيع المباشر والعربيات الخارجية والإسكندرية مستبعدة.</p>
+ <div id="tiers" style="display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px"></div>
+ <details style="margin-top:8px"><summary>تصنيف المناطق <span id="atn"></span> — راجعه وعدّله لو لزم</summary><div id="atl" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:6px;margin-top:8px"></div></details>
+ <details open style="margin-top:8px"><summary id="multisum"></summary><div id="multi"></div></details>
+ <div id="ptsum" style="margin-top:10px;overflow-x:auto"></div></details>
  <div class="bar" id="chips"></div>
  <label style="font-size:14px;display:block;margin-bottom:8px"><input type="checkbox" id="split"> احسب الخط المجمّع (مثل «م الجديدة+العاشر») لكل منطقة منفصلة</label><div class="bar"><input type="search" id="q" placeholder="بحث باسم السائق أو المندوب أو العميل أو رقم العربية"><button class="btn sec" id="xl">تصدير Excel</button></div>
  <div id="sum"></div><div id="list"></div>
@@ -150,35 +155,45 @@ function classifyNote(note){
   return{full,part,cp};
 }
 function findSheet(wb){
-  const want=norm('تفاصيل العربيات');
-  return wb.SheetNames.find(n=>norm(n).trim()===want)||wb.SheetNames.find(n=>norm(n).includes(norm('تفاصيل')));
+  for(const w of ['الأوردرات والملاحظات','تفاصيل العربيات']){const k=norm(w);const f=wb.SheetNames.find(n=>norm(n).trim()===k);if(f)return f}
+  return wb.SheetNames.find(n=>norm(n).includes(norm('الاوردرات'))&&norm(n).includes(norm('ملاحظات')))||wb.SheetNames.find(n=>norm(n).includes(norm('تفاصيل')));
+}
+const AREAMAP=new Map(),NAMEMAP=new Map();
+function nameCanon(x){const t=String(x||'').replace(/\s+/g,' ').trim();if(!t)return '';const k=norm(t);if(!NAMEMAP.has(k))NAMEMAP.set(k,t);return NAMEMAP.get(k)}
+function areaCanon(a){
+  const parts=String(a).split('+').map(x=>x.trim()).filter(Boolean);if(!parts.length)return a;
+  const k=parts.map(x=>norm(x)).sort().join('+');
+  if(!AREAMAP.has(k))AREAMAP.set(k,parts.join('+'));return AREAMAP.get(k);
 }
 function parse(wb,fname){
-  const sn=findSheet(wb);if(!sn)throw new Error('مفيش تاب اسمه «تفاصيل العربيات» في الملف');
+  const sn=findSheet(wb);if(!sn)throw new Error('مفيش تاب اسمه «الأوردرات والملاحظات» (أو «تفاصيل العربيات») في الملف');
   const rows=XLSX.utils.sheet_to_json(wb.Sheets[sn],{header:1,defval:null,raw:true});
   const title=String(rows[0]&&rows[0][0]||'');const dm=title.match(/(\d{1,2})-(\d{1,2})-(\d{4})/);const date=dm?dm[3]+'-'+dm[2].padStart(2,'0')+'-'+dm[1].padStart(2,'0'):(fname||'');
   let hi=rows.findIndex(r=>r&&r.some(c=>norm(c).trim()==='العربيه')&&r.some(c=>norm(c).includes('ملاحظات')));
   if(hi<0)throw new Error('مش لاقي صف العناوين (العربية / ملاحظات) في التاب');
   const H=rows[hi].map(c=>norm(c).trim());
-  const col=t=>H.findIndex(h=>h.includes(norm(t)));
-  const C={car:col('العربيه'),drv:col('السائق'),rep:col('المندوب'),cus:col('العميل'),so:col('أمر البيع'),dn:col('إذن التسليم'),st:col('حالة الإذن'),inv:col('الفاتورة'),note:col('ملاحظات'),w:col('الوزن المطلوب')};
+  const col=t=>{const k=norm(t).trim();const e=H.findIndex(h=>h===k);return e>=0?e:H.findIndex(h=>h.includes(k))};
+  const C={car:col('العربيه'),drv:col('السائق'),rep:col('المندوب'),cus:col('العميل'),so:col('أمر البيع'),dn:col('إذن التسليم'),st:col('حالة الإذن'),inv:col('الفاتورة'),note:col('ملاحظات'),day:col('اليوم'),w:col('الوزن المطلوب')};
   if(C.note<0)throw new Error('مفيش عمود «ملاحظات»');
   const map=new Map();
   for(const r of rows.slice(hi+1)){
     if(!r||!r[C.car])continue;const car=String(r[C.car]).trim();
     if(car.startsWith('إجمالي')||!(r[C.so]||r[C.cus]))continue;
-    if(!map.has(car))map.set(car,{car,drivers:new Set(),reps:new Set(),orders:[]});
-    const R=map.get(car);
-    if(r[C.drv])R.drivers.add(String(r[C.drv]).trim());
-    if(r[C.rep])R.reps.add(String(r[C.rep]).trim());
+    let d=date;if(C.day>=0&&r[C.day]!=null&&r[C.day]!==''){const v=r[C.day];d=v instanceof Date?v.toISOString().slice(0,10):(typeof v==='number'?new Date(Math.round((v-25569)*864e5)).toISOString().slice(0,10):String(v).trim())}
+    const key=d+'|'+car;
+    if(!map.has(key))map.set(key,{car,date:d,drivers:new Set(),reps:new Set(),orders:[]});
+    const R=map.get(key);
+    if(r[C.drv])String(r[C.drv]).split('+').map(nameCanon).filter(Boolean).forEach(n=>R.drivers.add(n));
+    if(r[C.rep])String(r[C.rep]).split('+').map(nameCanon).filter(Boolean).forEach(n=>R.reps.add(n));
     const c=classifyNote(r[C.note]);
     R.orders.push({cus:r[C.cus]||'',so:r[C.so]||'',dn:r[C.dn]||'',st:r[C.st]||'',inv:r[C.inv]||'',note:r[C.note]||'',w:r[C.w],full:c.full,part:c.part&&!c.full,cp:c.cp});
   }
   return [...map.values()].map(R=>{
     const fo=R.orders.filter(o=>o.full),po=R.orders.filter(o=>o.part),co=R.orders.filter(o=>o.cp);
     const m=R.car.match(/^(.*?)\s-\s(.*?)\s-\s(.*?)\s-\s(.*)$/);
-    return{...R,date,drivers:[...R.drivers].join('، ')||(m?m[4]:''),reps:[...R.reps].join('، '),
-      area:m?m[3]:'',plate:m?m[2]:'',
+    let drvArr=[...R.drivers];if(!drvArr.length&&m&&nameCanon(m[4]))drvArr=[nameCanon(m[4])];const repArr=[...R.reps];
+    return{...R,drvArr,repArr,drivers:drvArr.join('، '),reps:repArr.join('، '),
+      area:m?areaCanon(m[3]):'',plate:m?m[2]:'',
       fo,po,co,cat:fo.length?'r':(po.length?'o':'g'),allRet:fo.length===R.orders.length};
   });
 }
@@ -217,36 +232,72 @@ function groups(){
 function drawSum(){
   $('sum').innerHTML=groups().map(([t,a])=>`<details open style="margin:0 0 12px"><summary><b>${t}</b></summary><table><tr><th>الاسم</th><th>إجمالي الخطوط</th><th>اتسلمت بالكامل</th><th>منها فيها مرتد جزئي</th><th>فيها مرتد كامل</th><th>نسبة التسليم الكامل</th></tr>${a.map(x=>`<tr><td>${esc(x.k)}</td><td>${x.n}</td><td><b>${x.ok}</b></td><td>${x.part}</td><td>${x.full}</td><td>${Math.round(x.ok/x.n*100)}%</td></tr>`).join('')}</table>${a.reduce((t,x)=>t+x.n,0)>ROUTES.length?`<p style="font-size:13px;color:#b9770e;margin:6px 0 0">ملاحظة: مجموع الجدول (${a.reduce((t,x)=>t+x.n,0)}) أكبر من عدد الخطوط الفعلي (${ROUTES.length}) لأن الخط اللي فيه أكتر من اسم بيتحسب لكل اسم منهم.</p>`:''}</details>`).join('');
 }
-const PRESET={'م نصر':10,'مدينه نصر':10,'اكتوبر':16};
-let POINTS={};
-try{POINTS=JSON.parse(localStorage.getItem('ptsv1')||'{}')}catch(e){}
-function areasList(){return [...new Set(ROUTES.map(r=>r.area||'غير محدد'))].sort()}
-function drawPts(){
-  areasList().forEach(a=>{if(POINTS[a]==null){const k=Object.keys(PRESET).find(p=>norm(p)===norm(a));POINTS[a]=k?PRESET[k]:0}});
-  $('pts').innerHTML=areasList().map(a=>`<label style="background:#fff;border:1px solid #dde3ea;border-radius:8px;padding:8px;font-size:13.5px;display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${esc(a)}</span><input type="number" min="0" step="any" value="${POINTS[a]}" data-a="${esc(a)}" style="width:70px;padding:5px;border:1px solid #c5ced7;border-radius:6px;font-family:inherit"></label>`).join('');
-  $('pts').querySelectorAll('input').forEach(i=>i.oninput=()=>{POINTS[i.dataset.a]=parseFloat(i.value)||0;try{localStorage.setItem('ptsv1',JSON.stringify(POINTS))}catch(e){}drawBonus()});
-  drawBonus();
+const TIERS=[{n:'القاهرة'},{n:'أكتوبر وأقاليم'},{n:'سفر بعيد'}];
+const LSG=(k,d)=>{try{return JSON.parse(localStorage.getItem(k))||d}catch(e){return d}};
+const LSS=(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}};
+let TP=LSG('tierv2',{p:[6,10,18],s:[1,2,4]}),AT=LSG('areatierv2',{}),SEL=LSG('selv2',{});
+const FAR=['اسيوط','سوهاج','قنا','اقصر','اسوان','المنيا','بني سويف','صعيد','شرم','غردقه','مرسي علم','ساحل','مطروح','علمين','دهب','سفاجا','سيناء','عريش','طابا','وادي الجديد'];
+const MID=['اكتوبر','زايد','منوفيه','شبين','محله','طنطا','غربيه','منصوره','دقهليه','دمياط','سويس','اسماعيل','اسماعل','زقازيق','شرقيه','بورسعيد','بنها','قليوبيه','فيوم','كفر','بحيره','دمنهور'];
+const EXC=['معرض','فندق','جمله','بيع مباشر','خارجيه','اسكندر'];
+function autoTier(area){
+  const a=norm(area).replace('جسر السويس','');
+  if(EXC.some(k=>a.includes(k)))return 3;
+  let t=0;a.split('+').forEach(p=>{if(FAR.some(k=>p.includes(k)))t=Math.max(t,2);else if(MID.some(k=>p.includes(k)))t=Math.max(t,1)});
+  return t;
 }
-const nm=x=>String(x||'').split(/\s*[+،]\s*/).map(t=>t.trim()).filter(Boolean);
+function tierOf(r){
+  const k=norm(r.area);if(AT[k]!==undefined)return AT[k];
+  if(norm(r.car).startsWith('عربيه خ'))return 3;
+  return autoTier(r.area);
+}
 const r2=x=>Math.round(x*100)/100;
+function areasList(){return [...new Set(ROUTES.map(r=>r.area||'غير محدد'))].sort()}
 function bonus(){
-  const lines=[],ppl=new Map(),pa=new Map();
-  ROUTES.filter(r=>r.cat!=='r').forEach(r=>{
-    const area=r.area||'غير محدد',pts=POINTS[area]||0,D=nm(r.drivers),M=nm(r.reps);
-    const dTot=M.length?pts/2:pts,mTot=M.length?pts/2:0;
-    const dl=D.map(n=>({n,p:dTot/(D.length||1)})),ml=M.map(n=>({n,p:mTot/M.length}));
-    lines.push({date:r.date,car:r.car,area,pts,D:dl,M:ml});
-    [['سواق',dl],['مندوب',ml]].forEach(([role,arr])=>arr.forEach(x=>{
-      const k=role+'|'+x.n;if(!ppl.has(k))ppl.set(k,{n:x.n,role,lines:0,pts:0});const o=ppl.get(k);o.lines++;o.pts+=x.p;
-      const k2=role+'|'+x.n+'|'+area;if(!pa.has(k2))pa.set(k2,{n:x.n,role,area,lines:0,pts:0,per:pts});const o2=pa.get(k2);o2.lines++;o2.pts+=x.p}));
+  const lines=[],ppl=new Map(),pa=new Map(),excl=[],multi=[];
+  ROUTES.forEach(r=>{
+    if(r.cat==='r')return;
+    const t=tierOf(r);if(t===3){excl.push(r);return}
+    const T=+TP.p[t]||0,S=+TP.s[t]||0,D=r.drvArr,M=r.repArr,rk=r.date+'|'+r.car;
+    if(D.length>1||M.length>1)multi.push(r);
+    const sec=(arr,role)=>{const v=SEL[rk+'|'+role];return arr.length>1&&v&&arr.includes(v.sec)?v.sec:null};
+    const sD=sec(D,'d'),sM=sec(M,'m');
+    const people=[...D.map(n=>({n,role:'سواق',sec:n===sD})),...M.map(n=>({n,role:'مندوب',sec:n===sM}))];
+    if(!people.length)return;
+    const ns=people.filter(x=>x.sec).length,np=people.length-ns,rest=Math.max(0,T-S*ns);
+    people.forEach(x=>x.p=x.sec?S:(np?rest/np:0));
+    lines.push({date:r.date,car:r.car,area:r.area||'غير محدد',tn:TIERS[t].n,pts:T,people,rk});
+    people.forEach(x=>{
+      const k=x.role+'|'+x.n;if(!ppl.has(k))ppl.set(k,{n:x.n,role:x.role,lines:0,sec:0,pts:0});const o=ppl.get(k);o.lines++;if(x.sec)o.sec++;o.pts+=x.p;
+      const k2=k+'|'+(r.area||'غير محدد');if(!pa.has(k2))pa.set(k2,{n:x.n,role:x.role,area:r.area||'غير محدد',tn:TIERS[t].n,lines:0,sec:0,per:T,pts:0});const o2=pa.get(k2);o2.lines++;if(x.sec)o2.sec++;o2.pts+=x.p;
+    });
   });
   const f=m=>[...m.values()].map(o=>({...o,pts:r2(o.pts)}));
-  return{lines,ppl:f(ppl).sort((a,b)=>b.pts-a.pts),pa:f(pa).sort((a,b)=>a.role.localeCompare(b.role)||a.n.localeCompare(b.n)||a.area.localeCompare(b.area))};
+  return{lines,excl,multi,ppl:f(ppl).sort((a,b)=>b.pts-a.pts),pa:f(pa).sort((a,b)=>a.role.localeCompare(b.role)||a.n.localeCompare(b.n)||a.area.localeCompare(b.area))};
+}
+function drawTiers(){
+  $('tiers').innerHTML=TIERS.map((t,i)=>`<div style="background:#fff;border:1px solid #dde3ea;border-radius:8px;padding:8px;font-size:13.5px"><b>${t.n}</b><div style="display:flex;gap:8px;margin-top:6px;align-items:center">نقاط الخط <input type="number" min="0" step="any" value="${TP.p[i]}" data-k="p" data-i="${i}" style="width:60px"> الثانوي <input type="number" min="0" step="any" value="${TP.s[i]}" data-k="s" data-i="${i}" style="width:60px"></div></div>`).join('');
+  $('tiers').querySelectorAll('input').forEach(x=>{x.style.cssText+='padding:5px;border:1px solid #c5ced7;border-radius:6px;font-family:inherit';x.oninput=()=>{TP[x.dataset.k][+x.dataset.i]=parseFloat(x.value)||0;LSS('tierv2',TP);drawBonus()}});
+  const A=areasList();$('atn').textContent='('+A.length+' منطقة)';
+  $('atl').innerHTML=A.map(a=>{const k=norm(a),cur=AT[k]!==undefined?AT[k]:autoTier(a);
+    return`<label style="background:#fff;border:1px solid #dde3ea;border-radius:8px;padding:6px 8px;font-size:13px;display:flex;justify-content:space-between;align-items:center;gap:6px"><span>${esc(a)}</span><select data-a="${esc(k)}" style="padding:4px;border-radius:6px;font-family:inherit">${['القاهرة','أكتوبر وأقاليم','سفر بعيد','مستبعد من البونص'].map((n,i)=>`<option value="${i}" ${i===cur?'selected':''}>${n}</option>`).join('')}</select></label>`}).join('');
+  $('atl').querySelectorAll('select').forEach(x=>x.onchange=()=>{AT[x.dataset.a]=+x.value;LSS('areatierv2',AT);drawBonus()});
 }
 function drawBonus(){
   const b=bonus();
-  $('ptsum').innerHTML='<table><tr><th>الاسم</th><th>الدور</th><th>خطوط مسلّمة</th><th>إجمالي النقاط</th></tr>'+b.ppl.map(x=>`<tr><td>${esc(x.n)}</td><td>${x.role}</td><td>${x.lines}</td><td><b>${x.pts}</b></td></tr>`).join('')+'</table>';
+  $('multisum').innerHTML=`عربيات فيها أكتر من مندوب أو سائق (${b.multi.length}) — حدد الثانوي لكل واحدة`;
+  $('multi').innerHTML=b.multi.map(r=>{
+    const rk=r.date+'|'+r.car;
+    const part=(arr,role,lbl)=>{if(arr.length<2)return '';const v=SEL[rk+'|'+role],both=!v;
+      return`<div style="margin-top:6px"><label><input type="checkbox" data-rk="${esc(rk)}" data-role="${role}" ${both?'checked':''}> ${lbl}: ${arr.map(esc).join(' + ')} — الاتنين أساسيين</label> <select data-rk="${esc(rk)}" data-role="${role}" ${both?'disabled':''} style="padding:4px;border-radius:6px;font-family:inherit"><option value="">اختار الثانوي</option>${arr.map(n=>`<option ${v&&v.sec===n?'selected':''}>${esc(n)}</option>`).join('')}</select>${!both&&!(v&&v.sec)?' <span class="tag o">اختار الثانوي</span>':''}</div>`};
+    return`<div style="background:#fff;border:1px solid #dde3ea;border-radius:8px;padding:8px 10px;margin-top:8px;font-size:13.5px"><b>${esc(r.car)}</b> <small style="color:#6b7785">(${esc(r.date)})</small>${part(r.repArr,'m','المناديب')}${part(r.drvArr,'d','السواقين')}</div>`}).join('')||'<p style="color:#6b7785;font-size:13.5px">مفيش عربيات فيها أكتر من اسم.</p>';
+  $('ptsum').innerHTML=`<p style="font-size:13px;color:#6b7785;margin:0 0 6px">${b.lines.length} خط محسوب في البونص — ${b.excl.length} خط مستبعد</p><table><tr><th>الاسم</th><th>الدور</th><th>خطوط مسلّمة</th><th>منها كثانوي</th><th>إجمالي النقاط</th></tr>`+b.ppl.map(x=>`<tr><td>${esc(x.n)}</td><td>${x.role}</td><td>${x.lines}</td><td>${x.sec}</td><td><b>${x.pts}</b></td></tr>`).join('')+'</table>';
 }
+$('multi').addEventListener('change',e=>{
+  const t=e.target,k=t.dataset.rk+'|'+t.dataset.role;if(!t.dataset.rk)return;
+  if(t.type==='checkbox'){if(t.checked)delete SEL[k];else SEL[k]={sec:null}}else SEL[k]={sec:t.value||null};
+  LSS('selv2',SEL);drawBonus();
+});
+function drawPts(){drawTiers();drawBonus()}
 function draw(){
   drawSum();
   $('list').innerHTML=visible().map((r,i)=>{
@@ -291,7 +342,7 @@ async function exportXl(){
   const catC={g:[C.g,C.gt],o:[C.o,C.ot],r:[C.r,C.rt]};
   // 1 ملخص عام
   const n=ROUTES.length,g=ROUTES.filter(r=>r.cat!=='r').length,o_=ROUTES.filter(r=>r.cat==='o').length,r_=ROUTES.filter(r=>r.cat==='r').length;
-  const ov=[[ 'الفترة',TITLE],['إجمالي الخطوط',n],['اتسلمت بالكامل',g],['منها فيها مرتد جزئي',o_],['فيها مرتد كامل',r_],['نسبة التسليم الكامل',n?g/n:0]];
+  const ov=[[ 'الفترة',TITLE],['إجمالي الخطوط',n],['اتسلمت بالكامل',g],['منها فيها مرتد جزئي',o_],['فيها مرتد كامل',r_],['نسبة التسليم الكامل',n?g/n:0],['خطوط مستبعدة من البونص',B.excl.length]];
   sheet('ملخص عام','ملخص حالة تسليم خطوط السير',['البند','القيمة'],ov,{widths:[28,40],fmt:{},tab:'FF1F8A5B',style:(row,r,i)=>{
     const m={2:null,3:['g'],4:['o'],5:['r']}[i];
     if(i===5)row.getCell(2).numFmt='0%';
@@ -310,22 +361,22 @@ async function exportXl(){
   });
   // 3 نقاط الأفراد
   const rolef=(c,role)=>c.fill=fill(role==='سواق'?C.blue:C.pur);
-  sheet('نقاط الأفراد','نقاط البونص — إجمالي كل سواق ومندوب',['الاسم','الدور','عدد الخطوط المسلّمة بالكامل','إجمالي النقاط'],B.ppl.map(x=>[x.n,x.role,x.lines,x.pts]),{
-    widths:[30,12,20,16],right:[1],fmt:{4:'#,##0.##'},filter:true,tab:'FFF39C12',
-    scale:{col:'D',cfvo:[{type:'min'},{type:'max'}],color:[{argb:'FFFFFFFF'},{argb:'FF63BE7B'}]},
-    style:(row,r)=>{rolef(row.getCell(2),r[1]);row.getCell(1).font={name:'Arial',size:11,bold:true};row.getCell(4).font={name:'Arial',size:12,bold:true,color:{argb:C.gt}};}});
+  sheet('نقاط الأفراد','نقاط البونص — إجمالي كل سواق ومندوب',['الاسم','الدور','عدد الخطوط المسلّمة بالكامل','منها كثانوي','إجمالي النقاط'],B.ppl.map(x=>[x.n,x.role,x.lines,x.sec,x.pts]),{
+    widths:[30,12,20,12,16],right:[1],fmt:{5:'#,##0.##'},filter:true,tab:'FFF39C12',
+    scale:{col:'E',cfvo:[{type:'min'},{type:'max'}],color:[{argb:'FFFFFFFF'},{argb:'FF63BE7B'}]},
+    style:(row,r)=>{rolef(row.getCell(2),r[1]);row.getCell(1).font={name:'Arial',size:11,bold:true};row.getCell(5).font={name:'Arial',size:12,bold:true,color:{argb:C.gt}};}});
   // 4 أفراد × مناطق
-  sheet('أفراد × مناطق','نقاط البونص — كل شخص حسب المنطقة',['الاسم','الدور','المنطقة','عدد الخطوط المسلّمة','نقاط الخط','إجمالي النقاط'],B.pa.map(x=>[x.n,x.role,x.area,x.lines,x.per,x.pts]),{
-    widths:[28,12,26,16,12,14],right:[1,3],fmt:{5:'#,##0.##',6:'#,##0.##'},filter:true,tab:'FFF39C12',
-    style:(row,r)=>{rolef(row.getCell(2),r[1]);row.getCell(1).font={name:'Arial',size:11,bold:true};row.getCell(6).font={name:'Arial',size:11,bold:true,color:{argb:C.gt}};}});
+  sheet('أفراد × مناطق','نقاط البونص — كل شخص حسب المنطقة',['الاسم','الدور','المنطقة','الفئة','عدد الخطوط المسلّمة','منها كثانوي','إجمالي النقاط'],B.pa.map(x=>[x.n,x.role,x.area,x.tn,x.lines,x.sec,x.pts]),{
+    widths:[28,12,26,18,16,12,14],right:[1,3],fmt:{7:'#,##0.##'},filter:true,tab:'FFF39C12',
+    style:(row,r)=>{rolef(row.getCell(2),r[1]);row.getCell(1).font={name:'Arial',size:11,bold:true};row.getCell(7).font={name:'Arial',size:11,bold:true,color:{argb:C.gt}};}});
   // 5 المناطق
   const areas=[...new Set(B.lines.map(l=>l.area))].sort();
   const t4=[];
   areas.forEach(a=>{const LL=B.lines.filter(l=>l.area===a);const P=B.pa.filter(x=>x.area===a).sort((x,y)=>y.role.localeCompare(x.role)||y.lines-x.lines||x.n.localeCompare(y.n));
-    t4.push([a,'إجمالي الخطوط المسلّمة في المنطقة','',LL.length,'نقاط الخط: '+(LL[0]?LL[0].pts:0)]);
+    t4.push([a,'إجمالي الخطوط المسلّمة في المنطقة','',LL.length,'الفئة: '+(LL[0]?LL[0].tn+' — '+LL[0].pts+' نقطة':'')]);
     P.forEach(x=>t4.push(['',x.n,x.role,x.lines,x.pts]));t4.push(['','','','','']);});
   sheet('المناطق','نقاط البونص — كل منطقة وتحتها السواقين والمناديب',['المنطقة','الاسم','الدور','عدد الخطوط المسلّمة بالكامل','النقاط'],t4,{
-    widths:[26,36,12,22,18],right:[1,2],tab:'FFF39C12',fmt:{5:'#,##0.##'},
+    widths:[26,36,12,22,26],right:[1,2],tab:'FFF39C12',fmt:{5:'#,##0.##'},
     style:(row,r)=>{
       const blank=!r[0]&&!r[1];
       for(let ci=1;ci<=5;ci++){const c=row.getCell(ci);
@@ -335,10 +386,12 @@ async function exportXl(){
       if(blank)row.height=8;else if(r[0])row.height=26;
       else{rolef(row.getCell(3),r[2]);row.getCell(5).font={name:'Arial',size:11,bold:true,color:{argb:C.gt}};}}});
   // 6 خطوط البونص
-  sheet('خطوط البونص','تفاصيل كل خط مسلّم بالكامل ونقاطه',['التاريخ','العربية','المنطقة','نقاط الخط','السائق','نقاط السائق','المندوب','نقاط المندوب'],
-    B.lines.map(l=>[l.date,l.car,l.area,l.pts,l.D.map(x=>x.n).join(' + '),r2(l.D.reduce((t,x)=>t+x.p,0)),l.M.map(x=>x.n).join(' + ')||'—',r2(l.M.reduce((t,x)=>t+x.p,0))]),{
-    widths:[13,54,22,11,22,12,24,13],right:[2,3,5,7],filter:true,tab:'FFF39C12',fmt:{4:'#,##0.##',6:'#,##0.##',8:'#,##0.##'},
-    style:(row)=>{[4,6,8].forEach(i=>row.getCell(i).font={name:'Arial',size:11,bold:true,color:{argb:C.gt}});}});
+  const ptxt=(l,role)=>l.people.filter(x=>x.role===role).map(x=>x.n+(x.sec?' (ثانوي)':'')+': '+r2(x.p)).join(' | ')||'—';
+  sheet('خطوط البونص','تفاصيل كل خط مسلّم بالكامل ونقاطه',['التاريخ','العربية','المنطقة','الفئة','نقاط الخط','السواقين ونقاطهم','المناديب ونقاطهم'],
+    B.lines.map(l=>[l.date,l.car,l.area,l.tn,l.pts,ptxt(l,'سواق'),ptxt(l,'مندوب')]),{
+    widths:[13,54,22,16,11,38,44],right:[2,3,6,7],filter:true,tab:'FFF39C12',fmt:{5:'#,##0.##'},
+    style:(row)=>{row.getCell(5).font={name:'Arial',size:11,bold:true,color:{argb:C.gt}};}});
+  if(B.excl.length)sheet('مستبعد من البونص','الخطوط المستبعدة من البونص (جملة / بيع مباشر / خارجية / إسكندرية)',['التاريخ','العربية','المنطقة','الحالة'],B.excl.map(r=>[r.date,r.car,r.area,lab[r.cat]]),{widths:[13,60,26,28],right:[2,3],filter:true,tab:'FF7F8C8D'});
   // 7 تفاصيل الخطوط
   sheet('تفاصيل الخطوط','تفاصيل الخطوط وحالة تسليمها',['التاريخ','العربية','رقم اللوحة','المنطقة','السائق','المندوب','عدد الأوردرات','الحالة','أوردرات مرتد كامل','أوردرات مرتد جزئي'],
     L.map(r=>[r.date,r.car,r.plate,r.area,r.drivers,r.reps,r.orders.length,lab[r.cat],r.fo.map(o=>o.cus).join(' | '),r.po.length]),{
@@ -353,6 +406,14 @@ async function exportXl(){
   const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([buf],{type:'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'}));
   a.download='حالة_تسليم_خطوط_السير.xlsx';document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},1500);
 }
+function mergeFirst(rs){
+  const all=new Set();rs.forEach(r=>r.repArr.concat(r.drvArr).forEach(n=>all.add(n)));
+  const full=[...all].filter(n=>norm(n).split(' ').length>1),map=new Map();
+  all.forEach(n=>{if(norm(n).split(' ').length===1){const m=full.filter(f=>norm(f).split(' ')[0]===norm(n));if(m.length===1)map.set(n,m[0])}});
+  if(!map.size)return;
+  const fix=a=>[...new Set(a.map(n=>map.get(n)||n))];
+  rs.forEach(r=>{r.repArr=fix(r.repArr);r.drvArr=fix(r.drvArr);r.reps=r.repArr.join('، ');r.drivers=r.drvArr.join('، ')});
+}
 function readFile(f){return new Promise((res,rej)=>{const rd=new FileReader();
   rd.onload=e=>{try{res(parse(XLSX.read(new Uint8Array(e.target.result),{type:'array'}),f.name))}catch(x){rej(new Error(f.name+': '+x.message))}};
   rd.onerror=()=>rej(new Error('تعذر قراءة '+f.name));rd.readAsArrayBuffer(f)})}
@@ -360,6 +421,7 @@ async function load(files){
   files=[...files||[]];if(!files.length)return;
   $('msg').className='msg';$('msg').textContent='جاري القراءة...';
   try{let all=[];for(const f of files)all=all.concat(await readFile(f));
+    mergeFirst(all);
     ROUTES=all;const ds=[...new Set(all.map(r=>r.date))].sort();
     TITLE=ds.length>1?'الفترة من '+ds[0]+' إلى '+ds[ds.length-1]+' ('+ds.length+' يوم)':'يوم '+ds[0];
     $('msg').textContent='تم قراءة '+files.length+' ملف';FILTER='all';render();}
