@@ -159,7 +159,9 @@ function findSheet(wb){
   return wb.SheetNames.find(n=>norm(n).includes(norm('الاوردرات'))&&norm(n).includes(norm('ملاحظات')))||wb.SheetNames.find(n=>norm(n).includes(norm('تفاصيل')));
 }
 const AREAMAP=new Map(),NAMEMAP=new Map();
-function nameCanon(x){const t=String(x||'').replace(/\s+/g,' ').trim();if(!t)return '';const k=norm(t);if(!NAMEMAP.has(k))NAMEMAP.set(k,t);return NAMEMAP.get(k)}
+const NSK=x=>norm(x).replace(/ /g,'');
+const NALIAS={'رضاطارق':'رضا فهمي'};
+function nameCanon(x){let t=String(x||'').replace(/\s+/g,' ').trim();if(!t)return '';let k=NSK(t);if(NALIAS[k]){t=NALIAS[k];k=NSK(t)}if(!NAMEMAP.has(k))NAMEMAP.set(k,t);return NAMEMAP.get(k)}
 function areaCanon(a){
   const parts=String(a).split('+').map(x=>x.trim()).filter(Boolean);if(!parts.length)return a;
   const k=parts.map(x=>norm(x)).sort().join('+');
@@ -245,9 +247,11 @@ function autoTier(area){
   let t=0;a.split('+').forEach(p=>{if(FAR.some(k=>p.includes(k)))t=Math.max(t,2);else if(MID.some(k=>p.includes(k)))t=Math.max(t,1)});
   return t;
 }
+const JDRV=['عبدالكريم','علاءلطفي','احمدخير'];
 function tierOf(r){
   const k=norm(r.area);if(AT[k]!==undefined)return AT[k];
   if(norm(r.car).startsWith('عربيه خ'))return 3;
+  if(/^(ال)?عبور$/.test(norm(r.area).trim())&&(r.drvArr||[]).some(n=>JDRV.some(k=>NSK(n).includes(k))))return 3;
   return autoTier(r.area);
 }
 const r2=x=>Math.round(x*100)/100;
